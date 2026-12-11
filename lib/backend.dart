@@ -63,31 +63,48 @@ class DriverBackend {
     return ((rows.first as Map)['status'] ?? '').toString();
   }
 
-  /// Signs in and verifies the account has an active delivery staff role.
-  static Future<void> signIn(String email, String password) async {
+  /// Signs in and reports what the account can do:
+  /// 'ok'          -> active delivery driver, go to the jobs page
+  /// 'pending'     -> application waiting for admin approval
+  /// 'rejected'    -> previous application was rejected (may re-apply)
+  /// 'not_driver'  -> valid account without a driver application
+  static Future<String> signIn(String email, String password) async {
     if (!isConfigured) throw StateError('backend_not_configured');
     await client.auth.signInWithPassword(email: email, password: password);
-    // An application that is still pending (or was rejected) blocks access
-    // even though the auth session itself is valid.
+    return accessState();
+  }
+
+  /// The signed-in user's driver access state (see [signIn]).
+  static Future<String> accessState() async {
+    final user = client.auth.currentUser;
+    if (user == null) return '';
     final status = await applicationStatus();
-    if (status == 'pending' || status == 'rejected') {
-      await client.auth.signOut();
-      throw AuthException(
-          status == 'pending' ? 'application_pending' : 'application_rejected');
-    }
+    if (status == 'pending' || status == 'rejected') return status;
     final roles = await _staffRoles();
-    if (!roles.contains('delivery')) {
-      await client.auth.signOut();
-      throw const AuthException('delivery_role_required');
-    }
+    return roles.contains('delivery') ? 'ok' : 'not_driver';
+  }
+
+  /// Sends a join request for the already signed-in account; re-sending
+  /// after a rejection resets the application to pending.
+  static Future<void> applyExisting({
+    required String fullName,
+    required String phone,
+  }) async {
+    if (!isConfigured) throw StateError('backend_not_configured');
+    await client.rpc(
+      'driver_apply_existing',
+      params: {
+        'p_full_name': fullName.trim(),
+        'p_phone': phone.trim(),
+      },
+    ).timeout(const Duration(seconds: 20));
   }
 
   /// True when the restored session still has an active delivery role.
-  static Future<bool> restoreSession() async {
-    if (!isConfigured || client.auth.currentUser == null) return false;
+  static Future<String> restoreSession() async {
+    if (!isConfigured || client.auth.currentUser == null) return '';
     try {
-      final roles = await _staffRoles().timeout(const Duration(seconds: 15));
-      return roles.contains('delivery');
+      return await accessState().timeout(const Duration(seconds: 20));
     } on AuthException {
       rethrow;
     }

@@ -80,7 +80,7 @@ class SessionGate extends StatefulWidget {
 
 class _SessionGateState extends State<SessionGate> {
   bool loading = true;
-  bool authenticated = false;
+  String state = ''; // '', 'ok', 'pending', 'rejected', 'not_driver'
   String error = '';
 
   @override
@@ -95,8 +95,7 @@ class _SessionGateState extends State<SessionGate> {
       error = '';
     });
     try {
-      authenticated = await DriverBackend.restoreSession()
-          .timeout(const Duration(seconds: 20));
+      state = await DriverBackend.restoreSession();
     } on TimeoutException {
       error = 'الاتصال بالخادم بطيء جداً. تحقق من الإنترنت وحاول مجدداً.';
     } catch (_) {
@@ -138,7 +137,13 @@ class _SessionGateState extends State<SessionGate> {
         ),
       );
     }
-    return authenticated ? JobsPage(widget.prefs) : LoginPage(widget.prefs);
+    if (state == 'ok') return JobsPage(widget.prefs);
+    if (state.isNotEmpty) {
+      return ApplicationStatusPage(widget.prefs, state, onDone: () {
+        setState(() => state = 'pending');
+      });
+    }
+    return LoginPage(widget.prefs);
   }
 }
 
@@ -162,20 +167,26 @@ class _LoginPageState extends State<LoginPage> {
       error = '';
     });
     try {
-      await DriverBackend.signIn(email.text.trim(), password.text);
+      final state = await DriverBackend.signIn(email.text.trim(), password.text);
       if (!mounted) return;
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => JobsPage(widget.prefs)),
-      );
+      if (state == 'ok') {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => JobsPage(widget.prefs)),
+        );
+      } else {
+        // pending / rejected / not_driver: the account is valid, show the
+        // application page instead of the login form.
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(
+              builder: (_) => ApplicationStatusPage(widget.prefs, state)),
+        );
+      }
     } on AuthException catch (e) {
       setState(() {
         loading = false;
-        error = switch (e.message) {
-          'delivery_role_required' => 'الحساب ده مش حساب مندوب توصيل.',
-          'application_pending' => 'حسابك لسه في انتظار موافقة إدارة المتجر.',
-          'application_rejected' => 'تم رفض طلب الانضمام بتاعك.',
-          _ => 'البريد الإلكتروني أو كلمة السر غلط.',
-        };
+        error = e.message == 'email_not_confirmed'
+            ? 'لم يتم تأكيد البريد الإلكتروني بعد.'
+            : 'البريد الإلكتروني أو كلمة السر غلط.';
       });
     } on TimeoutException {
       setState(() {
@@ -303,7 +314,7 @@ class _SignUpPageState extends State<SignUpPage> {
       setState(() {
         loading = false;
         error = s.contains('email_already_registered')
-            ? 'البريد الإلكتروني ده مسجل قبل كده.'
+            ? 'البريد ده مسجل قبل كده — سجل دخول بيه وابعت طلب الانضمام من صفحة «طلب الانضمام».'
             : s.contains('phone_already_registered')
                 ? 'رقم الموبايل ده مسجل قبل كده.'
                 : s.contains('password_too_short')
@@ -441,6 +452,181 @@ class _SignUpPageState extends State<SignUpPage> {
                 ],
               ),
             ),
+    );
+  }
+}
+
+class ApplicationStatusPage extends StatefulWidget {
+  final SharedPreferences prefs;
+  final String initialState; // 'pending' | 'rejected' | 'not_driver'
+  final VoidCallback? onDone;
+  const ApplicationStatusPage(this.prefs, this.initialState, {super.key, this.onDone});
+
+  @override
+  State<ApplicationStatusPage> createState() => _ApplicationStatusPageState();
+}
+
+class _ApplicationStatusPageState extends State<ApplicationStatusPage> {
+  bool showForm = false;
+  bool loading = false;
+  String error = '';
+  final name = TextEditingController();
+  final phone = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    showForm = widget.initialState != 'pending';
+  }
+
+  Future<void> submit() async {
+    setState(() {
+      loading = true;
+      error = '';
+    });
+    try {
+      await DriverBackend.applyExisting(
+        fullName: name.text,
+        phone: phone.text,
+      );
+      if (!mounted) return;
+      widget.onDone?.call();
+      setState(() {
+        showForm = false;
+        loading = false;
+      });
+    } catch (e) {
+      final s = e.toString();
+      setState(() {
+        loading = false;
+        error = s.contains('name_required')
+            ? 'اكتب اسمك بالكامل.'
+            : s.contains('phone_required')
+                ? 'اكتب رقم موبايل صحيح.'
+                : s.contains('already_staff')
+                    ? 'حسابك ده موظف عندنا بالفعل.'
+                    : 'تعذر إرسال الطلب. تحقق من الإنترنت وحاول مجدداً.';
+      });
+    }
+  }
+
+  Future<void> _logout() async {
+    await DriverBackend.signOut();
+    if (!mounted) return;
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(builder: (_) => LoginPage(widget.prefs)),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: brandRed,
+        foregroundColor: Colors.white,
+        title: const Text('طلب الانضمام كمندوب',
+            style: TextStyle(fontWeight: FontWeight.w900)),
+        actions: [
+          IconButton(
+            tooltip: 'تسجيل الخروج',
+            onPressed: _logout,
+            icon: const Icon(Icons.logout),
+          ),
+        ],
+      ),
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: showForm
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (widget.initialState == 'rejected') ...[
+                      const Text('تم رفض طلبك السابق.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w900,
+                              color: brandRed)),
+                      const SizedBox(height: 4),
+                      const Text('تقدر تبعت طلب من جديد:',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: Colors.black54)),
+                      const SizedBox(height: 14),
+                    ] else ...[
+                      const Text('حسابك مسجل — عشان تبقى مندوب، ابعت طلب انضمام وهيوصل لإدارة المتجر للموافقة عليه.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 15, height: 1.6)),
+                      const SizedBox(height: 14),
+                    ],
+                    TextField(
+                      controller: name,
+                      textInputAction: TextInputAction.next,
+                      decoration: const InputDecoration(
+                        labelText: 'الاسم بالكامل',
+                        filled: true,
+                        fillColor: Colors.white,
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: phone,
+                      keyboardType: TextInputType.phone,
+                      decoration: const InputDecoration(
+                        labelText: 'رقم الموبايل',
+                        filled: true,
+                        fillColor: Colors.white,
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    if (error.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Text(error,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                                color: brandRed, fontWeight: FontWeight.w700)),
+                      ),
+                    FilledButton(
+                      onPressed: loading ? null : submit,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: brandRed,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                      ),
+                      child: loading
+                          ? const SizedBox(
+                              width: 20, height: 20,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2, color: Colors.white))
+                          : const Text('إرسال طلب الانضمام',
+                              style: TextStyle(fontSize: 16)),
+                    ),
+                  ],
+                )
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.hourglass_top_rounded,
+                        size: 60, color: brandGold),
+                    const SizedBox(height: 14),
+                    const Text('طلبك في انتظار موافقة إدارة المتجر',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w900,
+                            color: brandDark)),
+                    const SizedBox(height: 8),
+                    const Text(
+                        'أول ما الإدارة توافق على طلبك، سجل دخول بنفس البريد وكلمة السر وهتلاقي الطلبات الجاهزة.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 14, height: 1.6)),
+                  ],
+                ),
+        ),
+      ),
     );
   }
 }
