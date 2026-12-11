@@ -962,7 +962,7 @@ class _JobsPageState extends State<JobsPage> {
                       if (ready.isEmpty)
                         const Padding(
                           padding: EdgeInsets.all(18),
-                          child: Text('مفيش طلبات جاهزة دلوقتي.',
+                          child: Text('مفيش طلبات جاهزة دلوقتي.\nالطلبات تظهر هنا أول ما المتجر يعلم الطلب «جاهز» للتسليم.',
                               textAlign: TextAlign.center,
                               style: TextStyle(color: Colors.black54)),
                         ),
