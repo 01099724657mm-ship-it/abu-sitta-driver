@@ -1,0 +1,701 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'backend.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await DriverBackend.initialize();
+  FlutterError.onError = (details) => FlutterError.presentError(details);
+  ErrorWidget.builder = (details) => const _FriendlyErrorScreen();
+  runApp(DriverApp(await SharedPreferences.getInstance()));
+}
+
+/// Shown instead of the grey error box when a widget fails to build.
+class _FriendlyErrorScreen extends StatelessWidget {
+  const _FriendlyErrorScreen();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Material(
+      color: Color(0xFF0F0808),
+      child: Center(
+        child: Padding(
+          padding: EdgeInsets.all(28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.error_outline_rounded, color: Color(0xFFD93A3F), size: 52),
+              SizedBox(height: 18),
+              Text('حصل خطأ غير متوقع',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.w900, color: Color(0xFFF6EFE7))),
+              SizedBox(height: 8),
+              Text('اقفل التطبيق وافتحه من جديد.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 13, color: Color(0xFFBBAFA4))),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+const brandRed = Color(0xFFD12B2B);
+const brandDark = Color(0xFF7A1A1A);
+const brandGold = Color(0xFFD4A03A);
+const brandCream = Color(0xFFF5F1EC);
+
+class DriverApp extends StatelessWidget {
+  final SharedPreferences prefs;
+  const DriverApp(this.prefs, {super.key});
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+        title: 'مندوب أبو سته',
+        debugShowCheckedModeBanner: false,
+        theme: ThemeData(
+          useMaterial3: true,
+          colorScheme: ColorScheme.fromSeed(seedColor: brandRed, secondary: brandGold),
+          scaffoldBackgroundColor: brandCream,
+        ),
+        home: SessionGate(prefs),
+      );
+}
+
+class SessionGate extends StatefulWidget {
+  final SharedPreferences prefs;
+  const SessionGate(this.prefs, {super.key});
+
+  @override
+  State<SessionGate> createState() => _SessionGateState();
+}
+
+class _SessionGateState extends State<SessionGate> {
+  bool loading = true;
+  bool authenticated = false;
+  String error = '';
+
+  @override
+  void initState() {
+    super.initState();
+    restoreSession();
+  }
+
+  Future<void> restoreSession() async {
+    setState(() {
+      loading = true;
+      error = '';
+    });
+    try {
+      authenticated = await DriverBackend.restoreSession()
+          .timeout(const Duration(seconds: 20));
+    } on TimeoutException {
+      error = 'الاتصال بالخادم بطيء جداً. تحقق من الإنترنت وحاول مجدداً.';
+    } catch (_) {
+      error = 'تعذر التحقق من جلسة الدخول. تحقق من اتصال الإنترنت وحاول مجدداً.';
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (loading) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    if (error.isNotEmpty) {
+      return Scaffold(
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(error, textAlign: TextAlign.center),
+                const SizedBox(height: 16),
+                FilledButton(onPressed: restoreSession, child: const Text('إعادة المحاولة')),
+                const SizedBox(height: 8),
+                TextButton(
+                  onPressed: () async {
+                    try {
+                      await DriverBackend.signOut().timeout(const Duration(seconds: 10));
+                    } catch (_) {}
+                    restoreSession();
+                  },
+                  child: const Text('تسجيل الخروج والمحاولة من جديد'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+    return authenticated ? JobsPage(widget.prefs) : LoginPage(widget.prefs);
+  }
+}
+
+class LoginPage extends StatefulWidget {
+  final SharedPreferences prefs;
+  const LoginPage(this.prefs, {super.key});
+
+  @override
+  State<LoginPage> createState() => _LoginPageState();
+}
+
+class _LoginPageState extends State<LoginPage> {
+  bool loading = false;
+  String error = '';
+  final email = TextEditingController();
+  final password = TextEditingController();
+
+  Future<void> login() async {
+    setState(() {
+      loading = true;
+      error = '';
+    });
+    try {
+      await DriverBackend.signIn(email.text.trim(), password.text);
+      if (!mounted) return;
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => JobsPage(widget.prefs)),
+      );
+    } on AuthException catch (e) {
+      setState(() {
+        loading = false;
+        error = e.message == 'delivery_role_required'
+            ? 'الحساب ده مش حساب مندوب توصيل.'
+            : 'البريد الإلكتروني أو كلمة السر غلط.';
+      });
+    } on TimeoutException {
+      setState(() {
+        loading = false;
+        error = 'الاتصال بالخادم بطيء. حاول تاني.';
+      });
+    } catch (_) {
+      setState(() {
+        loading = false;
+        error = 'تعذر تسجيل الدخول. تحقق من الإنترنت وحاول مجدداً.';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Icon(Icons.local_shipping_rounded, size: 64, color: brandRed),
+              const SizedBox(height: 8),
+              const Text('مندوب أبو سته',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: brandDark)),
+              const Text('أسيوط - المندوب',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 13, color: brandGold, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 28),
+              TextField(
+                controller: email,
+                keyboardType: TextInputType.emailAddress,
+                decoration: const InputDecoration(
+                  labelText: 'البريد الإلكتروني',
+                  filled: true,
+                  fillColor: Colors.white,
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: password,
+                obscureText: true,
+                onSubmitted: (_) => login(),
+                decoration: const InputDecoration(
+                  labelText: 'كلمة السر',
+                  filled: true,
+                  fillColor: Colors.white,
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 16),
+              if (error.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Text(error,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: brandRed, fontWeight: FontWeight.w700)),
+                ),
+              FilledButton(
+                onPressed: loading ? null : login,
+                style: FilledButton.styleFrom(
+                  backgroundColor: brandRed,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                ),
+                child: loading
+                    ? const SizedBox(
+                        width: 20, height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                    : const Text('تسجيل الدخول', style: TextStyle(fontSize: 16)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class Job {
+  final String id;
+  final String status;
+  final int total;
+  final int subtotal;
+  final int deliveryFee;
+  final int discount;
+  final String customerName;
+  final String customerPhone;
+  final String addressLine;
+  final String city;
+  final String slot;
+  final String note;
+  final String paymentMethod;
+  final List<String> items;
+
+  Job(Map<String, dynamic> row)
+      : id = (row['id'] ?? '').toString(),
+        status = (row['status'] ?? '').toString(),
+        total = (row['total'] as num?)?.toInt() ?? 0,
+        subtotal = (row['subtotal'] as num?)?.toInt() ?? 0,
+        deliveryFee = (row['delivery_fee'] as num?)?.toInt() ?? 0,
+        discount = (row['discount'] as num?)?.toInt() ?? 0,
+        customerName = (row['customer_name'] ?? '').toString(),
+        customerPhone = (row['customer_phone'] ?? '').toString(),
+        addressLine = (row['address_line'] ?? '').toString(),
+        city = (row['address_city'] ?? '').toString(),
+        slot = (row['delivery_slot'] ?? '').toString(),
+        note = (row['customer_note'] ?? '').toString(),
+        paymentMethod = (row['payment_method'] ?? '').toString(),
+        items = ((row['items'] as List<dynamic>?) ?? [])
+            .whereType<Map>()
+            .map((item) {
+              final name = (item['name'] ?? 'منتج').toString();
+              final qty = (item['qty'] as num?)?.toInt() ?? 1;
+              final unit = (item['unit'] ?? '').toString();
+              return '$name × $qty${unit.isEmpty ? '' : ' $unit'}';
+            })
+            .toList(growable: false);
+
+  bool get active => status == 'out_for_delivery';
+
+  String get fullAddress {
+    final parts = [addressLine, city].where((p) => p.trim().isNotEmpty).toList();
+    return parts.join('، ');
+  }
+}
+
+class JobsPage extends StatefulWidget {
+  final SharedPreferences prefs;
+  const JobsPage(this.prefs, {super.key});
+
+  @override
+  State<JobsPage> createState() => _JobsPageState();
+}
+
+class _JobsPageState extends State<JobsPage> {
+  static final _notifications = FlutterLocalNotificationsPlugin();
+  bool loading = true;
+  String error = '';
+  List<Job> jobs = [];
+  Timer? _refreshTimer;
+  Timer? _locationTimer;
+  final Set<String> _seenIds = {};
+  bool _locationPermissionAsked = false;
+  bool _sharingLocation = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _initNotifications();
+    load();
+    _refreshTimer = Timer.periodic(const Duration(seconds: 20), (_) => load());
+    _locationTimer = Timer.periodic(const Duration(seconds: 15), (_) => _pushLocation());
+  }
+
+  @override
+  void dispose() {
+    _refreshTimer?.cancel();
+    _locationTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _initNotifications() async {
+    try {
+      await _notifications.initialize(const InitializationSettings(
+        android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+      ));
+      await _notifications
+          .resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin>()
+          ?.requestNotificationsPermission();
+    } catch (_) {}
+  }
+
+  Future<void> load() async {
+    try {
+      final result = await DriverBackend.jobs();
+      final fresh = result.map(Job.new).toList();
+      if (mounted) {
+        setState(() {
+          jobs = fresh;
+          loading = false;
+          error = '';
+        });
+      }
+      _notifyNewJobs(fresh);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          loading = false;
+          error = 'تعذر تحميل الطلبات: ${_friendly(e)}';
+        });
+      }
+    }
+  }
+
+  void _notifyNewJobs(List<Job> fresh) {
+    final ready = fresh.where((j) => !j.active).map((j) => j.id).toSet();
+    final newOnes = ready.difference(_seenIds);
+    // Skip the very first load: those are old orders, not new ones.
+    if (_seenIds.isNotEmpty && newOnes.isNotEmpty) {
+      _showNewOrderNotification(newOnes.length);
+    }
+    _seenIds.addAll(ready);
+  }
+
+  Future<void> _showNewOrderNotification(int count) async {
+    try {
+      await _notifications.show(
+        1,
+        'طلب توصيل جديد!',
+        'عندك $count طلب جاهز للاستلام — افتح التطبيق واقبله.',
+        const NotificationDetails(
+          android: AndroidNotificationDetails(
+            'driver_jobs',
+            'طلبات جديدة',
+            channelDescription: 'تنبيه عند وجود طلبات جاهزة للتوصيل',
+            importance: Importance.max,
+            priority: Priority.high,
+            playSound: true,
+            enableVibration: true,
+          ),
+        ),
+      );
+    } catch (_) {}
+  }
+
+  String _friendly(Object e) {
+    final s = e.toString();
+    if (s.contains('invalid_status_transition_or_role')) {
+      return 'الطلب اتغير حالته من المتجر — حدّث القايمة.';
+    }
+    if (s.contains('order_not_found')) return 'الطلب مش موجود.';
+    if (s.contains('TimeoutException') || s.contains('Timeout')) {
+      return 'الاتصال بطيء، حاول تاني.';
+    }
+    return 'حصل خطأ، حاول تاني.';
+  }
+
+  // ------------------------------------------------------------ accept/done
+
+  Future<void> accept(Job job) async {
+    try {
+      await DriverBackend.accept(job.id);
+      await _ensureLocationPermission();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('قبلت الطلب — المندوب في الطريق. مشاركة الموقع شغالة.'),
+          backgroundColor: Colors.green,
+        ));
+      }
+      await load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(_friendly(e)), backgroundColor: brandRed));
+      }
+    }
+  }
+
+  Future<void> complete(Job job) async {
+    try {
+      await DriverBackend.complete(job.id);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('تم تسليم الطلب. شكراً لك!'),
+          backgroundColor: Colors.green,
+        ));
+      }
+      await load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(_friendly(e)), backgroundColor: brandRed));
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- location
+
+  Future<bool> _ensureLocationPermission() async {
+    var permission = await Geolocator.checkPermission();
+    if (permission == LocationPermission.denied && !_locationPermissionAsked) {
+      _locationPermissionAsked = true;
+      permission = await Geolocator.requestPermission();
+    }
+    return permission == LocationPermission.whileInUse ||
+        permission == LocationPermission.always;
+  }
+
+  Future<void> _pushLocation() async {
+    if (_sharingLocation) return;
+    final active = jobs.where((j) => j.active).toList();
+    if (active.isEmpty) return;
+    _sharingLocation = true;
+    try {
+      if (!await _ensureLocationPermission()) return;
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings:
+            const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 12)),
+      );
+      for (final job in active) {
+        try {
+          await DriverBackend.updateLocation(job.id, pos.latitude, pos.longitude);
+        } catch (_) {}
+      }
+      if (mounted) setState(() {});
+    } catch (_) {
+    } finally {
+      _sharingLocation = false;
+    }
+  }
+
+  void _callCustomer(Job job) async {
+    final phone = job.customerPhone.trim();
+    if (phone.isEmpty) return;
+    final uri = Uri(scheme: 'tel', path: phone);
+    if (await canLaunchUrl(uri)) launchUrl(uri);
+  }
+
+  void _openMap(Job job) async {
+    final query = job.fullAddress.trim();
+    if (query.isEmpty) return;
+    final uri = Uri.parse(
+        'https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent(query)}');
+    if (await canLaunchUrl(uri)) launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
+  // ------------------------------------------------------------------- UI
+
+  @override
+  Widget build(BuildContext context) {
+    final active = jobs.where((j) => j.active).toList();
+    final ready = jobs.where((j) => !j.active).toList();
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: brandRed,
+        foregroundColor: Colors.white,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('مندوب أبو سته', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18)),
+            Text('أسيوط - المندوب',
+                style: TextStyle(fontSize: 11, color: Colors.amber[200])),
+          ],
+        ),
+        actions: [
+          IconButton(
+            tooltip: 'تحديث',
+            onPressed: loading ? null : load,
+            icon: const Icon(Icons.refresh),
+          ),
+          IconButton(
+            tooltip: 'تسجيل الخروج',
+            onPressed: () async {
+              await DriverBackend.signOut();
+              if (!mounted) return;
+              Navigator.of(context).pushReplacement(
+                MaterialPageRoute(builder: (_) => LoginPage(widget.prefs)),
+              );
+            },
+            icon: const Icon(Icons.logout),
+          ),
+        ],
+      ),
+      body: loading && jobs.isEmpty
+          ? const Center(child: CircularProgressIndicator())
+          : error.isNotEmpty && jobs.isEmpty
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(error, textAlign: TextAlign.center),
+                      const SizedBox(height: 12),
+                      FilledButton(onPressed: load, child: const Text('إعادة المحاولة')),
+                    ],
+                  ),
+                )
+              : RefreshIndicator(
+                  onRefresh: load,
+                  child: ListView(
+                    padding: const EdgeInsets.all(14),
+                    children: [
+                      if (active.isNotEmpty) ...[
+                        _sectionTitle('قيد التوصيل الآن', Colors.green),
+                        for (final job in active) _jobCard(job),
+                      ],
+                      _sectionTitle('طلبات جاهزة للاستلام', brandGold),
+                      if (ready.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.all(18),
+                          child: Text('مفيش طلبات جاهزة دلوقتي.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: Colors.black54)),
+                        ),
+                      for (final job in ready) _jobCard(job),
+                    ],
+                  ),
+                ),
+    );
+  }
+
+  Widget _sectionTitle(String text, Color color) => Padding(
+        padding: const EdgeInsets.fromLTRB(4, 10, 4, 8),
+        child: Row(
+          children: [
+            Container(width: 4, height: 18, color: color),
+            const SizedBox(width: 8),
+            Text(text,
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: color)),
+          ],
+        ),
+      );
+
+  Widget _jobCard(Job job) {
+    final active = job.active;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      elevation: 1.5,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(job.id,
+                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: active ? Colors.green.withValues(alpha: .15) : brandGold.withValues(alpha: .2),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    active ? 'قيد التوصيل' : 'جاهز للاستلام',
+                    style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        color: active ? Colors.green[800] : Colors.brown[700]),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text('${job.total} ج.م',
+                    style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: brandRed)),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(job.items.join(' · '),
+                style: const TextStyle(fontSize: 12, color: Colors.black87)),
+            if (job.slot.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text('الميعاد: ${job.slot}',
+                  style: const TextStyle(fontSize: 11, color: Colors.black54)),
+            ],
+            if (job.fullAddress.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text('العنوان: ${job.fullAddress}',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+            ],
+            if (job.note.trim().isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text('ملاحظة العميل: ${job.note}',
+                  style: const TextStyle(fontSize: 11, fontStyle: FontStyle.italic, color: Colors.black54)),
+            ],
+            if (job.paymentMethod.contains('cash')) ...[
+              const SizedBox(height: 4),
+              Text('تحصيل كاش عند التسليم: ${job.total} ج.م',
+                  style: const TextStyle(
+                      fontSize: 12, fontWeight: FontWeight.w900, color: Color(0xFF1B7A3D))),
+            ],
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                if (job.customerPhone.trim().isNotEmpty)
+                  OutlinedButton.icon(
+                    onPressed: () => _callCustomer(job),
+                    icon: const Icon(Icons.phone, size: 16),
+                    label: const Text('اتصال', style: TextStyle(fontSize: 12)),
+                  ),
+                const SizedBox(width: 6),
+                OutlinedButton.icon(
+                  onPressed: () => _openMap(job),
+                  icon: const Icon(Icons.map_outlined, size: 16),
+                  label: const Text('الخريطة', style: TextStyle(fontSize: 12)),
+                ),
+                const Spacer(),
+                FilledButton.icon(
+                  onPressed: active ? () => complete(job) : () => accept(job),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: active ? Colors.green : brandRed,
+                  ),
+                  icon: Icon(active ? Icons.check_circle_outline : Icons.local_shipping, size: 17),
+                  label: Text(active ? 'تم التسليم' : 'قبول الطلب',
+                      style: const TextStyle(fontSize: 13)),
+                ),
+              ],
+            ),
+            if (active) ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Icon(Icons.location_on, size: 14, color: Colors.green[700]),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      'موقعك بيتشارك مع العميل تلقائياً كل 15 ثانية.',
+                      style: TextStyle(fontSize: 11, color: Colors.green[800], fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}

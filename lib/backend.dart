@@ -1,0 +1,117 @@
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+/// Backend for the Abu Sitta driver app.
+///
+/// The driver signs in with a staff account whose `staff_members.role`
+/// includes 'delivery'. Orders and their transitions reuse the live server
+/// functions: driver_orders() lists the jobs, set_order_status() accepts
+/// ('out_for_delivery') and completes ('delivered'), and
+/// driver_update_location() publishes the driver's GPS position to the
+/// customer.
+class DriverBackend {
+  static const _url = String.fromEnvironment('SUPABASE_URL');
+  static const _anonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
+
+  static bool get isConfigured =>
+      _url.startsWith('https://') && _anonKey.isNotEmpty;
+
+  static Future<void> initialize() async {
+    if (!isConfigured) return;
+    await Supabase.initialize(
+      url: _url,
+      anonKey: _anonKey,
+      authOptions: const FlutterAuthClientOptions(
+        authFlowType: AuthFlowType.pkce,
+      ),
+    );
+  }
+
+  static SupabaseClient get client => Supabase.instance.client;
+
+  /// Signs in and verifies the account has an active delivery staff role.
+  static Future<void> signIn(String email, String password) async {
+    if (!isConfigured) throw StateError('backend_not_configured');
+    await client.auth.signInWithPassword(email: email, password: password);
+    final roles = await _staffRoles();
+    if (!roles.contains('delivery')) {
+      await client.auth.signOut();
+      throw const AuthException('delivery_role_required');
+    }
+  }
+
+  /// True when the restored session still has an active delivery role.
+  static Future<bool> restoreSession() async {
+    if (!isConfigured || client.auth.currentUser == null) return false;
+    try {
+      final roles = await _staffRoles().timeout(const Duration(seconds: 15));
+      return roles.contains('delivery');
+    } on AuthException {
+      rethrow;
+    }
+  }
+
+  static Future<Set<String>> _staffRoles() async {
+    final user = client.auth.currentUser;
+    if (user == null) throw const AuthException('authentication_required');
+    final rows = await client
+        .from('staff_members')
+        .select('role')
+        .eq('user_id', user.id)
+        .eq('is_active', true)
+        .timeout(const Duration(seconds: 15));
+    return rows
+        .map((row) => (row as Map)['role']?.toString())
+        .whereType<String>()
+        .toSet();
+  }
+
+  /// The driver's open jobs: orders that are ready for pickup or already
+  /// out for delivery, newest activity first.
+  static Future<List<Map<String, dynamic>>> jobs() async {
+    if (!isConfigured) throw StateError('backend_not_configured');
+    final result =
+        await client.rpc('driver_orders').timeout(const Duration(seconds: 15));
+    return (result as List<dynamic>)
+        .map((row) => Map<String, dynamic>.from(row as Map))
+        .toList(growable: false);
+  }
+
+  /// Accepts a ready order: status -> out_for_delivery.
+  static Future<void> accept(String orderId) =>
+      _transition(orderId, 'out_for_delivery');
+
+  /// Marks the order delivered.
+  static Future<void> complete(String orderId) =>
+      _transition(orderId, 'delivered');
+
+  static Future<void> _transition(String orderId, String status) async {
+    await client.rpc(
+      'set_order_status',
+      params: {
+        'p_order_id': orderId,
+        'p_new_status': status,
+        'p_note': '',
+      },
+    ).timeout(const Duration(seconds: 15));
+  }
+
+  /// Publishes the driver's current position for one active delivery so the
+  /// customer can follow it. Only allowed while the order is
+  /// out_for_delivery (enforced server-side too).
+  static Future<void> updateLocation(
+    String orderId,
+    double lat,
+    double lng,
+  ) async {
+    await client.rpc(
+      'driver_update_location',
+      params: {
+        'p_order_id': orderId,
+        'p_lat': lat,
+        'p_lng': lng,
+      },
+    ).timeout(const Duration(seconds: 15));
+  }
+
+  static Future<void> signOut() => client.auth.signOut();
+}
