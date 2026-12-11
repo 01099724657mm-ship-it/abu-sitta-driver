@@ -28,10 +28,53 @@ class DriverBackend {
 
   static SupabaseClient get client => Supabase.instance.client;
 
+  /// Sends a new driver application: creates the account (email + password)
+  /// and a pending application the store admin approves or rejects.
+  static Future<void> apply({
+    required String fullName,
+    required String phone,
+    required String email,
+    required String password,
+  }) async {
+    if (!isConfigured) throw StateError('backend_not_configured');
+    await client.rpc(
+      'driver_apply',
+      params: {
+        'p_full_name': fullName.trim(),
+        'p_phone': phone.trim(),
+        'p_email': email.trim(),
+        'p_password': password,
+      },
+    ).timeout(const Duration(seconds: 20));
+  }
+
+  /// The signed-in user's latest application status, or '' when none.
+  static Future<String> applicationStatus() async {
+    final user = client.auth.currentUser;
+    if (user == null) return '';
+    final rows = await client
+        .from('driver_applications')
+        .select('status')
+        .eq('user_id', user.id)
+        .order('created_at', ascending: false)
+        .limit(1)
+        .timeout(const Duration(seconds: 15));
+    if (rows.isEmpty) return '';
+    return ((rows.first as Map)['status'] ?? '').toString();
+  }
+
   /// Signs in and verifies the account has an active delivery staff role.
   static Future<void> signIn(String email, String password) async {
     if (!isConfigured) throw StateError('backend_not_configured');
     await client.auth.signInWithPassword(email: email, password: password);
+    // An application that is still pending (or was rejected) blocks access
+    // even though the auth session itself is valid.
+    final status = await applicationStatus();
+    if (status == 'pending' || status == 'rejected') {
+      await client.auth.signOut();
+      throw AuthException(
+          status == 'pending' ? 'application_pending' : 'application_rejected');
+    }
     final roles = await _staffRoles();
     if (!roles.contains('delivery')) {
       await client.auth.signOut();

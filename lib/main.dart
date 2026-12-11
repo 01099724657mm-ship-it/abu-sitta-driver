@@ -170,9 +170,12 @@ class _LoginPageState extends State<LoginPage> {
     } on AuthException catch (e) {
       setState(() {
         loading = false;
-        error = e.message == 'delivery_role_required'
-            ? 'الحساب ده مش حساب مندوب توصيل.'
-            : 'البريد الإلكتروني أو كلمة السر غلط.';
+        error = switch (e.message) {
+          'delivery_role_required' => 'الحساب ده مش حساب مندوب توصيل.',
+          'application_pending' => 'حسابك لسه في انتظار موافقة إدارة المتجر.',
+          'application_rejected' => 'تم رفض طلب الانضمام بتاعك.',
+          _ => 'البريد الإلكتروني أو كلمة السر غلط.',
+        };
       });
     } on TimeoutException {
       setState(() {
@@ -248,10 +251,196 @@ class _LoginPageState extends State<LoginPage> {
                         child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                     : const Text('تسجيل الدخول', style: TextStyle(fontSize: 16)),
               ),
+              const SizedBox(height: 4),
+              TextButton(
+                onPressed: () async {
+                  await Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) => SignUpPage()));
+                },
+                child: const Text('مفيش حساب؟ سجّل كمندوب جديد',
+                    style: TextStyle(fontWeight: FontWeight.w800, color: brandDark)),
+              ),
             ],
           ),
         ),
       ),
+    );
+  }
+}
+
+class SignUpPage extends StatefulWidget {
+  const SignUpPage({super.key});
+
+  @override
+  State<SignUpPage> createState() => _SignUpPageState();
+}
+
+class _SignUpPageState extends State<SignUpPage> {
+  bool loading = false;
+  String error = '';
+  bool done = false;
+  final name = TextEditingController();
+  final phone = TextEditingController();
+  final email = TextEditingController();
+  final password = TextEditingController();
+
+  Future<void> submit() async {
+    setState(() {
+      loading = true;
+      error = '';
+    });
+    try {
+      await DriverBackend.apply(
+        fullName: name.text,
+        phone: phone.text,
+        email: email.text,
+        password: password.text,
+      );
+      if (!mounted) return;
+      setState(() => done = true);
+    } catch (e) {
+      final s = e.toString();
+      setState(() {
+        loading = false;
+        error = s.contains('email_already_registered')
+            ? 'البريد الإلكتروني ده مسجل قبل كده.'
+            : s.contains('phone_already_registered')
+                ? 'رقم الموبايل ده مسجل قبل كده.'
+                : s.contains('password_too_short')
+                    ? 'كلمة السر لازم تكون 8 حروف على الأقل.'
+                    : s.contains('name_required')
+                        ? 'اكتب اسمك بالكامل.'
+                        : s.contains('phone_required')
+                            ? 'اكتب رقم موبايل صحيح.'
+                            : s.contains('email_required')
+                                ? 'اكتب بريد إلكتروني صحيح.'
+                                : 'تعذر إرسال الطلب. تحقق من الإنترنت وحاول مجدداً.';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: brandRed,
+        foregroundColor: Colors.white,
+        title: const Text('تسجيل مندوب جديد',
+            style: TextStyle(fontWeight: FontWeight.w900)),
+      ),
+      body: done
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(28),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.mark_email_read_outlined,
+                        size: 60, color: Colors.green),
+                    const SizedBox(height: 14),
+                    const Text('تم إرسال طلب الانضمام',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            fontSize: 21,
+                            fontWeight: FontWeight.w900,
+                            color: brandDark)),
+                    const SizedBox(height: 8),
+                    const Text(
+                        'هيتم مراجعة الطلب من إدارة المتجر. بعد الموافقة هتقدر تسجل دخول بالبريد وكلمة السر اللي سجلتهم.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 14, height: 1.6)),
+                    const SizedBox(height: 20),
+                    FilledButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      style: FilledButton.styleFrom(backgroundColor: brandRed),
+                      child: const Text('رجوع لتسجيل الدخول'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    controller: name,
+                    textInputAction: TextInputAction.next,
+                    decoration: const InputDecoration(
+                      labelText: 'الاسم بالكامل',
+                      filled: true,
+                      fillColor: Colors.white,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: phone,
+                    keyboardType: TextInputType.phone,
+                    textInputAction: TextInputAction.next,
+                    decoration: const InputDecoration(
+                      labelText: 'رقم الموبايل',
+                      filled: true,
+                      fillColor: Colors.white,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: email,
+                    keyboardType: TextInputType.emailAddress,
+                    textInputAction: TextInputAction.next,
+                    decoration: const InputDecoration(
+                      labelText: 'البريد الإلكتروني',
+                      filled: true,
+                      fillColor: Colors.white,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: password,
+                    obscureText: true,
+                    decoration: const InputDecoration(
+                      labelText: 'كلمة السر (8 حروف على الأقل)',
+                      filled: true,
+                      fillColor: Colors.white,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  if (error.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Text(error,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                              color: brandRed, fontWeight: FontWeight.w700)),
+                    ),
+                  FilledButton(
+                    onPressed: loading ? null : submit,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: brandRed,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                    ),
+                    child: loading
+                        ? const SizedBox(
+                            width: 20, height: 20,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2, color: Colors.white))
+                        : const Text('إرسال طلب الانضمام',
+                            style: TextStyle(fontSize: 16)),
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'الطلب بيوصل لإدارة المتجر وهيوافق عليه أو يرفضه.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12, color: Colors.black54),
+                  ),
+                ],
+              ),
+            ),
     );
   }
 }
