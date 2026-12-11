@@ -691,6 +691,24 @@ class Job {
             .toList(growable: false);
 
   bool get active => status == 'out_for_delivery';
+  bool get canAccept => status == 'ready';
+  bool get incoming =>
+      status == 'received' || status == 'accepted' || status == 'preparing';
+
+  String get statusLabel {
+    switch (status) {
+      case 'received':
+        return 'طلب جديد';
+      case 'accepted':
+        return 'مقبول — بالانتظار';
+      case 'preparing':
+        return 'جاري التجهيز';
+      case 'ready':
+        return 'جاهز للاستلام';
+      default:
+        return 'قيد التوصيل';
+    }
+  }
 
   String get fullAddress {
     final parts = [addressLine, city].where((p) => p.trim().isNotEmpty).toList();
@@ -768,13 +786,13 @@ class _JobsPageState extends State<JobsPage> {
   }
 
   void _notifyNewJobs(List<Job> fresh) {
-    final ready = fresh.where((j) => !j.active).map((j) => j.id).toSet();
-    final newOnes = ready.difference(_seenIds);
+    final known = fresh.map((j) => j.id).toSet();
+    final newOnes = known.difference(_seenIds);
     // Skip the very first load: those are old orders, not new ones.
     if (_seenIds.isNotEmpty && newOnes.isNotEmpty) {
       _showNewOrderNotification(newOnes.length);
     }
-    _seenIds.addAll(ready);
+    _seenIds.addAll(known);
   }
 
   Future<void> _showNewOrderNotification(int count) async {
@@ -782,7 +800,7 @@ class _JobsPageState extends State<JobsPage> {
       await _notifications.show(
         1,
         'طلب توصيل جديد!',
-        'عندك $count طلب جاهز للاستلام — افتح التطبيق واقبله.',
+        'عندك $count طلب جديد — افتح التطبيق.',
         const NotificationDetails(
           android: AndroidNotificationDetails(
             'driver_jobs',
@@ -904,7 +922,8 @@ class _JobsPageState extends State<JobsPage> {
   @override
   Widget build(BuildContext context) {
     final active = jobs.where((j) => j.active).toList();
-    final ready = jobs.where((j) => !j.active).toList();
+    final ready = jobs.where((j) => j.canAccept).toList();
+    final incoming = jobs.where((j) => j.incoming).toList();
     return Scaffold(
       appBar: AppBar(
         backgroundColor: brandRed,
@@ -959,14 +978,18 @@ class _JobsPageState extends State<JobsPage> {
                         for (final job in active) _jobCard(job),
                       ],
                       _sectionTitle('طلبات جاهزة للاستلام', brandGold),
-                      if (ready.isEmpty)
+                      if (ready.isEmpty && incoming.isEmpty)
                         const Padding(
                           padding: EdgeInsets.all(18),
-                          child: Text('مفيش طلبات جاهزة دلوقتي.\nالطلبات تظهر هنا أول ما المتجر يعلم الطلب «جاهز» للتسليم.',
+                          child: Text('مفيش طلبات دلوقتي.\nأول ما العميل يطلب، الطلب هيظهر هنا فوراً ولو لسه بيتجهز هتشوف حالته.',
                               textAlign: TextAlign.center,
                               style: TextStyle(color: Colors.black54)),
                         ),
                       for (final job in ready) _jobCard(job),
+                      if (incoming.isNotEmpty) ...[
+                        _sectionTitle('طلبات جديدة', brandRed),
+                        for (final job in incoming) _jobCard(job),
+                      ],
                     ],
                   ),
                 ),
@@ -987,6 +1010,7 @@ class _JobsPageState extends State<JobsPage> {
 
   Widget _jobCard(Job job) {
     final active = job.active;
+    final incoming = job.incoming;
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
       elevation: 1.5,
@@ -1005,15 +1029,23 @@ class _JobsPageState extends State<JobsPage> {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
                   decoration: BoxDecoration(
-                    color: active ? Colors.green.withValues(alpha: .15) : brandGold.withValues(alpha: .2),
+                    color: active
+                        ? Colors.green.withValues(alpha: .15)
+                        : incoming
+                            ? brandRed.withValues(alpha: .12)
+                            : brandGold.withValues(alpha: .2),
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(
-                    active ? 'قيد التوصيل' : 'جاهز للاستلام',
+                    job.statusLabel,
                     style: TextStyle(
                         fontSize: 10,
                         fontWeight: FontWeight.w800,
-                        color: active ? Colors.green[800] : Colors.brown[700]),
+                        color: active
+                            ? Colors.green[800]
+                            : incoming
+                                ? brandRed
+                                : Colors.brown[700]),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -1062,16 +1094,47 @@ class _JobsPageState extends State<JobsPage> {
                 ),
                 const Spacer(),
                 FilledButton.icon(
-                  onPressed: active ? () => complete(job) : () => accept(job),
+                  onPressed: active
+                      ? () => complete(job)
+                      : incoming
+                          ? null
+                          : () => accept(job),
                   style: FilledButton.styleFrom(
                     backgroundColor: active ? Colors.green : brandRed,
                   ),
-                  icon: Icon(active ? Icons.check_circle_outline : Icons.local_shipping, size: 17),
-                  label: Text(active ? 'تم التسليم' : 'قبول الطلب',
+                  icon: Icon(
+                      active
+                          ? Icons.check_circle_outline
+                          : Icons.local_shipping,
+                      size: 17),
+                  label: Text(
+                      active
+                          ? 'تم التسليم'
+                          : incoming
+                              ? 'بالانتظار…'
+                              : 'قبول الطلب',
                       style: const TextStyle(fontSize: 13)),
                 ),
               ],
             ),
+            if (incoming) ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Icon(Icons.hourglass_top, size: 14, color: brandRed),
+                  const SizedBox(width: 4),
+                  const Expanded(
+                    child: Text(
+                      'الطلب لسه في المتجر — زر القبول يفتح أول ما الطلب يبقى «جاهز».',
+                      style: TextStyle(
+                          fontSize: 11,
+                          color: Colors.black54,
+                          fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+              ),
+            ],
             if (active) ...[
               const SizedBox(height: 8),
               Row(
