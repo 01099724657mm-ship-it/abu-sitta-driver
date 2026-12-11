@@ -497,6 +497,25 @@ class _ApplicationStatusPageState extends State<ApplicationStatusPage> {
       });
     } catch (e) {
       final s = e.toString();
+      final staleSession = s.contains('23503') ||
+          s.contains('foreign key') ||
+          s.contains('sub claim') ||
+          s.contains('JWT') ||
+          s.contains('row-level security') ||
+          s.contains('42501') ||
+          s.contains('unauthorized');
+      if (staleSession) {
+        // The stored session points to an account that no longer exists
+        // (e.g. removed by the store admin): sign out instead of failing.
+        try {
+          await DriverBackend.signOut().timeout(const Duration(seconds: 10));
+        } catch (_) {}
+        if (!mounted) return;
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => LoginPage(widget.prefs)),
+        );
+        return;
+      }
       setState(() {
         loading = false;
         error = s.contains('name_required')
