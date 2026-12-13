@@ -1,4 +1,8 @@
+import 'dart:async';
+
 import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'fcm.dart';
 
 /// Backend for the Abu Sitta driver app.
 ///
@@ -24,6 +28,12 @@ class DriverBackend {
         authFlowType: AuthFlowType.pkce,
       ),
     );
+    // FCM push notifications (app id filled after Firebase registration).
+    unawaited(PushNotifications.initialize(
+      role: 'driver',
+      apiKey: 'AIzaSyAnhLvUAO9MoErZFHvYKuqTKNZ3A9BZ3cs',
+      appId: '1:483919556951:android:PENDING_FIREBASE_REGISTRATION',
+    ));
   }
 
   static SupabaseClient get client => Supabase.instance.client;
