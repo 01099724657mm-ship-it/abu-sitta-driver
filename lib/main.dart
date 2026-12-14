@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:sentry_flutter/sentry_flutter.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -14,7 +15,14 @@ Future<void> main() async {
   await DriverBackend.initialize();
   FlutterError.onError = (details) => FlutterError.presentError(details);
   ErrorWidget.builder = (details) => const _FriendlyErrorScreen();
-  runApp(DriverApp(await SharedPreferences.getInstance()));
+  await SentryFlutter.init(
+    (options) {
+      options.dsn = 'https://8be8078bd2c16e2edcdfd085716435e6@o4512597450227712.ingest.us.sentry.io/4512597487517696';
+      options.environment = 'production';
+      options.tracesSampleRate = 0.1;
+    },
+    appRunner: () async => runApp(DriverApp(await SharedPreferences.getInstance())),
+  );
 }
 
 /// Shown instead of the grey error box when a widget fails to build.
