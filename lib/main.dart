@@ -72,7 +72,58 @@ class DriverApp extends StatelessWidget {
         theme: ThemeData(
           useMaterial3: true,
           colorScheme: ColorScheme.fromSeed(seedColor: brandRed, secondary: brandGold),
-          scaffoldBackgroundColor: brandCream,
+          scaffoldBackgroundColor: const Color(0xFFF6F2EC),
+          appBarTheme: const AppBarTheme(
+            backgroundColor: brandRed,
+            foregroundColor: Colors.white,
+            elevation: 0,
+            centerTitle: false,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.vertical(bottom: Radius.circular(22)),
+            ),
+          ),
+          cardTheme: CardThemeData(
+            elevation: 0,
+            color: Colors.white,
+            margin: EdgeInsets.zero,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+              side: BorderSide(color: Colors.brown.withValues(alpha: .08)),
+            ),
+          ),
+          inputDecorationTheme: InputDecorationTheme(
+            filled: true,
+            fillColor: Colors.white,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: BorderSide(color: Colors.brown.withValues(alpha: .2)),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: BorderSide(color: Colors.brown.withValues(alpha: .2)),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: const BorderSide(color: brandRed, width: 1.6),
+            ),
+          ),
+          filledButtonTheme: FilledButtonThemeData(
+            style: FilledButton.styleFrom(
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            ),
+          ),
+          outlinedButtonTheme: OutlinedButtonThemeData(
+            style: OutlinedButton.styleFrom(
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              side: BorderSide(color: Colors.brown.withValues(alpha: .3)),
+            ),
+          ),
+          snackBarTheme: SnackBarThemeData(
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+          progressIndicatorTheme: const ProgressIndicatorThemeData(color: brandRed),
         ),
         home: SessionGate(prefs),
       );
@@ -219,8 +270,30 @@ class _LoginPageState extends State<LoginPage> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Icon(Icons.local_shipping_rounded, size: 64, color: brandRed),
-              const SizedBox(height: 8),
+              Center(
+                child: Container(
+                  width: 96,
+                  height: 96,
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [brandRed, brandDark],
+                    ),
+                    borderRadius: BorderRadius.circular(28),
+                    boxShadow: [
+                      BoxShadow(
+                        color: brandRed.withValues(alpha: .35),
+                        blurRadius: 22,
+                        offset: const Offset(0, 8),
+                      ),
+                    ],
+                  ),
+                  child: const Icon(Icons.local_shipping_rounded,
+                      size: 48, color: Colors.white),
+                ),
+              ),
+              const SizedBox(height: 14),
               const Text('مندوب أبو سته',
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: brandDark)),
@@ -979,17 +1052,72 @@ class _JobsPageState extends State<JobsPage> {
                   child: ListView(
                     padding: const EdgeInsets.all(14),
                     children: [
+                      Row(
+                        children: [
+                          _statBox(
+                            label: 'قيد التوصيل',
+                            value: '${active.length}',
+                            icon: Icons.local_shipping_rounded,
+                            color: const Color(0xFF1B7A3D),
+                          ),
+                          const SizedBox(width: 10),
+                          _statBox(
+                            label: 'جاهزة للاستلام',
+                            value: '${ready.length}',
+                            icon: Icons.inventory_2_rounded,
+                            color: brandGold,
+                          ),
+                          const SizedBox(width: 10),
+                          _statBox(
+                            label: 'تقييمك',
+                            value: avgRating != null
+                                ? avgRating!.toStringAsFixed(1)
+                                : '-',
+                            icon: Icons.star_rounded,
+                            color: brandRed,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
                       if (active.isNotEmpty) ...[
                         _sectionTitle('قيد التوصيل الآن', Colors.green),
                         for (final job in active) _jobCard(job),
                       ],
                       _sectionTitle('طلبات جاهزة للاستلام', brandGold),
                       if (ready.isEmpty && incoming.isEmpty)
-                        const Padding(
-                          padding: EdgeInsets.all(18),
-                          child: Text('مفيش طلبات دلوقتي.\nأول ما العميل يطلب، الطلب هيظهر هنا فوراً ولو لسه بيتجهز هتشوف حالته.',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(color: Colors.black54)),
+                        Padding(
+                          padding: const EdgeInsets.all(22),
+                          child: Column(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(18),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                      color: brandGold.withValues(alpha: .5),
+                                      width: 2),
+                                ),
+                                child: const Icon(Icons.inbox_rounded,
+                                    size: 40, color: brandGold),
+                              ),
+                              const SizedBox(height: 14),
+                              const Text('مفيش طلبات دلوقتي',
+                                  style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w900,
+                                      color: Colors.black87)),
+                              const SizedBox(height: 6),
+                              const Text(
+                                'أول ما العميل يطلب، الطلب هيظهر هنا فوراً.\nولو لسه بيتجهز هتشوف حالته.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.black54,
+                                    height: 1.6),
+                              ),
+                            ],
+                          ),
                         ),
                       for (final job in ready) _jobCard(job),
                       if (incoming.isNotEmpty) ...[
@@ -1002,14 +1130,72 @@ class _JobsPageState extends State<JobsPage> {
     );
   }
 
+  Widget _statBox({
+    required String label,
+    required String value,
+    required IconData icon,
+    required Color color,
+  }) =>
+      Expanded(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: Colors.brown.withValues(alpha: .08)),
+          ),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: .12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(icon, size: 18, color: color),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(value,
+                        style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w900,
+                            color: color,
+                            height: 1.1)),
+                    Text(label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.brown[400])),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+
   Widget _sectionTitle(String text, Color color) => Padding(
-        padding: const EdgeInsets.fromLTRB(4, 10, 4, 8),
+        padding: const EdgeInsets.fromLTRB(2, 12, 2, 8),
         child: Row(
           children: [
-            Container(width: 4, height: 18, color: color),
+            Container(
+              width: 4,
+              height: 18,
+              decoration: BoxDecoration(
+                color: color,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
             const SizedBox(width: 8),
             Text(text,
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: color)),
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: color)),
           ],
         ),
       );
@@ -1028,18 +1214,73 @@ class _JobsPageState extends State<JobsPage> {
           children: [
             Row(
               children: [
-                Expanded(
-                  child: Text(job.id,
-                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
-                ),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                  padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
                     color: active
-                        ? Colors.green.withValues(alpha: .15)
+                        ? const Color(0xFF1B7A3D).withValues(alpha: .1)
                         : incoming
-                            ? brandRed.withValues(alpha: .12)
-                            : brandGold.withValues(alpha: .2),
+                            ? brandRed.withValues(alpha: .1)
+                            : brandGold.withValues(alpha: .14),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(
+                    active
+                        ? Icons.local_shipping_rounded
+                        : incoming
+                            ? Icons.notifications_active_rounded
+                            : Icons.inventory_2_rounded,
+                    size: 20,
+                    color: active
+                        ? const Color(0xFF1B7A3D)
+                        : incoming
+                            ? brandRed
+                            : brandGold,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(job.id,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w900, fontSize: 14)),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: active
+                        ? const Color(0xFF1B7A3D).withValues(alpha: .12)
+                        : incoming
+                            ? brandRed.withValues(alpha: .1)
+                            : brandGold.withValues(alpha: .18),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    '${job.total} ج.م',
+                    style: TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 13,
+                        color: active
+                            ? const Color(0xFF1B7A3D)
+                            : incoming
+                                ? brandRed
+                                : Colors.brown[700]),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: active
+                        ? Colors.green.withValues(alpha: .12)
+                        : incoming
+                            ? brandRed.withValues(alpha: .1)
+                            : brandGold.withValues(alpha: .16),
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(
@@ -1054,9 +1295,6 @@ class _JobsPageState extends State<JobsPage> {
                                 : Colors.brown[700]),
                   ),
                 ),
-                const SizedBox(width: 8),
-                Text('${job.total} ج.م',
-                    style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: brandRed)),
               ],
             ),
             const SizedBox(height: 6),
@@ -1114,7 +1352,11 @@ class _JobsPageState extends State<JobsPage> {
                           ? null
                           : () => accept(job),
                   style: FilledButton.styleFrom(
-                    backgroundColor: active ? Colors.green : brandRed,
+                    backgroundColor:
+                        active ? brandRed : const Color(0xFF1B7A3D),
+                    disabledBackgroundColor: Colors.brown.withValues(alpha: .12),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 10),
                   ),
                   icon: Icon(
                       active
