@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -184,4 +185,54 @@ class DriverBackend {
   }
 
   static Future<void> signOut() => client.auth.signOut();
+
+  /// Customer-driver conversation for one order (oldest first).
+  static Future<List<Map<String, dynamic>>> orderChat(String orderId) async {
+    final rows = await client
+        .from('order_chat_messages')
+        .select('id, sender, body, image_url, created_at')
+        .eq('order_id', orderId)
+        .order('created_at', ascending: true)
+        .limit(200)
+        .timeout(const Duration(seconds: 15));
+    return (rows as List<dynamic>)
+        .map((row) => Map<String, dynamic>.from(row as Map))
+        .toList(growable: false);
+  }
+
+  /// Sends one message as the driver (text and/or a photo URL).
+  static Future<void> sendChat(
+    String orderId,
+    String body, {
+    String? imageUrl,
+  }) async {
+    await client.from('order_chat_messages').insert({
+      'order_id': orderId,
+      'sender': 'driver',
+      'body': body,
+      if (imageUrl != null) 'image_url': imageUrl,
+    }).timeout(const Duration(seconds: 15));
+  }
+
+  /// Uploads a photo for the chat and returns its public URL.
+  static Future<String> uploadChatImage(String filePath) async {
+    final file = File(filePath);
+    final ext = filePath.contains('.')
+        ? filePath.split('.').last.toLowerCase()
+        : 'jpg';
+    final name =
+        'chat/${client.auth.currentUser!.id}-${DateTime.now().millisecondsSinceEpoch}.$ext';
+    await client.storage
+        .from('support-images')
+        .uploadBinary(
+          name,
+          await file.readAsBytes(),
+          fileOptions: const FileOptions(
+            contentType: 'image/jpeg',
+            upsert: false,
+          ),
+        )
+        .timeout(const Duration(seconds: 30));
+    return client.storage.from('support-images').getPublicUrl(name);
+  }
 }

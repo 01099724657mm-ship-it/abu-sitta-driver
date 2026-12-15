@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -877,6 +879,15 @@ class _JobsPageState extends State<JobsPage> {
     if (await canLaunchUrl(uri)) launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
+  void _openChat(Job job) {
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => OrderChatPage(
+        orderId: job.id,
+        title: job.customerName.trim().isEmpty ? 'شات العميل' : 'شات ${job.customerName.trim()}',
+      ),
+    ));
+  }
+
   // ------------------------------------------------------------------- UI
 
   @override
@@ -1052,6 +1063,14 @@ class _JobsPageState extends State<JobsPage> {
                   icon: const Icon(Icons.map_outlined, size: 16),
                   label: const Text('الخريطة', style: TextStyle(fontSize: 12)),
                 ),
+                if (active) ...[
+                  const SizedBox(width: 6),
+                  OutlinedButton.icon(
+                    onPressed: () => _openChat(job),
+                    icon: const Icon(Icons.chat_bubble_outline, size: 16),
+                    label: const Text('شات', style: TextStyle(fontSize: 12)),
+                  ),
+                ],
                 const Spacer(),
                 FilledButton.icon(
                   onPressed: active
@@ -1110,6 +1129,308 @@ class _JobsPageState extends State<JobsPage> {
                 ],
               ),
             ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Full conversation between the driver and the customer about one order.
+/// Supports text and photos (camera or gallery). New messages are pulled
+/// every 4 seconds; incoming customer messages also arrive as FCM pushes.
+class OrderChatPage extends StatefulWidget {
+  const OrderChatPage({super.key, required this.orderId, required this.title});
+
+  final String orderId;
+  final String title;
+
+  @override
+  State<OrderChatPage> createState() => _OrderChatPageState();
+}
+
+class _OrderChatPageState extends State<OrderChatPage> {
+  final _input = TextEditingController();
+  final _scroll = ScrollController();
+  Timer? _poll;
+  List<Map<String, dynamic>> _messages = [];
+  bool _loading = true;
+  String _error = '';
+  bool _sending = false;
+  bool _uploading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+    _poll = Timer.periodic(const Duration(seconds: 4), (_) => _refresh());
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    _input.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> _refresh() async {
+    try {
+      final rows = await DriverBackend.orderChat(widget.orderId);
+      if (!mounted) return;
+      setState(() {
+        _messages = rows;
+        _loading = false;
+        _error = '';
+      });
+      _jumpToEnd();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = 'تعذر تحميل الشات';
+      });
+    }
+  }
+
+  void _jumpToEnd() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients) {
+        _scroll.jumpTo(_scroll.position.maxScrollExtent);
+      }
+    });
+  }
+
+  Future<void> _send() async {
+    final text = _input.text.trim();
+    if (text.isEmpty || _sending) return;
+    setState(() => _sending = true);
+    try {
+      await DriverBackend.sendChat(widget.orderId, text);
+      _input.clear();
+      await _refresh();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تعذر إرسال الرسالة — حاول تاني')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _sendPhoto(ImageSource source) async {
+    if (_uploading) return;
+    setState(() => _uploading = true);
+    try {
+      final picked = await ImagePicker().pickImage(
+        source: source,
+        imageQuality: 60,
+        maxWidth: 1600,
+      );
+      if (picked == null) return;
+      final url = await DriverBackend.uploadChatImage(picked.path);
+      await DriverBackend.sendChat(widget.orderId, '', imageUrl: url);
+      await _refresh();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تعذر إرسال الصورة — حاول تاني')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _uploading = false);
+    }
+  }
+
+  void _pickPhoto() {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.camera_alt_outlined),
+              title: const Text('كاميرا'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                _sendPhoto(ImageSource.camera);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_outlined),
+              title: const Text('من المعرض'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                _sendPhoto(ImageSource.gallery);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: brandRed,
+        foregroundColor: Colors.white,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(widget.title,
+                style:
+                    const TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
+            Text('طلب ${widget.orderId.substring(0, 8)}',
+                style: const TextStyle(fontSize: 11, color: Colors.white70)),
+          ],
+        ),
+      ),
+      body: Column(
+        children: [
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : _error.isNotEmpty && _messages.isEmpty
+                    ? Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(_error, textAlign: TextAlign.center),
+                            const SizedBox(height: 12),
+                            FilledButton(
+                                onPressed: _refresh,
+                                child: const Text('إعادة المحاولة')),
+                          ],
+                        ),
+                      )
+                    : _messages.isEmpty
+                        ? const Center(
+                            child: Text('ابدأ الشات — اكتب للعميل أي تفاصيل عن الطلب أو التوصيل.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: Colors.black54)),
+                          )
+                        : ListView.builder(
+                            controller: _scroll,
+                            padding: const EdgeInsets.all(12),
+                            itemCount: _messages.length,
+                            itemBuilder: (context, i) =>
+                                _bubble(_messages[i]),
+                          ),
+          ),
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+              child: Row(
+                children: [
+                  IconButton(
+                    onPressed: _uploading ? null : _pickPhoto,
+                    icon: _uploading
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.photo_camera_outlined),
+                    tooltip: 'صورة',
+                  ),
+                  Expanded(
+                    child: TextField(
+                      controller: _input,
+                      minLines: 1,
+                      maxLines: 4,
+                      textInputAction: TextInputAction.send,
+                      onSubmitted: (_) => _send(),
+                      decoration: InputDecoration(
+                        hintText: 'اكتب تفاصيل للعميل…',
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 10),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(22),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  CircleAvatar(
+                    backgroundColor: brandRed,
+                    child: IconButton(
+                      onPressed: _sending ? null : _send,
+                      icon: const Icon(Icons.send, color: Colors.white, size: 19),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _bubble(Map<String, dynamic> message) {
+    final mine = (message['sender'] ?? '').toString() == 'driver';
+    final body = (message['body'] ?? '').toString().trim();
+    final imageUrl = (message['image_url'] ?? '').toString().trim();
+    final time = DateTime.tryParse(
+            (message['created_at'] ?? '').toString())?.toLocal();
+    final timeLabel = time == null
+        ? ''
+        : '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
+    return Align(
+      alignment: mine ? Alignment.centerLeft : Alignment.centerRight,
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        constraints: BoxConstraints(
+            maxWidth: MediaQuery.of(context).size.width * 0.78),
+        decoration: BoxDecoration(
+          color: mine ? Colors.green.withValues(alpha: .12) : brandGold.withValues(alpha: .16),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (imageUrl.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: Image.network(
+                    imageUrl,
+                    width: 220,
+                    fit: BoxFit.cover,
+                    loadingBuilder: (context, child, progress) =>
+                        progress == null
+                            ? child
+                            : const SizedBox(
+                                width: 220,
+                                height: 140,
+                                child: Center(
+                                    child: CircularProgressIndicator(
+                                        strokeWidth: 2))),
+                    errorBuilder: (_, __, ___) => const SizedBox(
+                      width: 220,
+                      height: 60,
+                      child: Center(child: Text('صورة مش متاحة')),
+                    ),
+                  ),
+                ),
+              ),
+            if (body.isNotEmpty)
+              Text(body, style: const TextStyle(fontSize: 14, height: 1.3)),
+            if (timeLabel.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 3),
+                child: Text(timeLabel,
+                    style: const TextStyle(
+                        fontSize: 10, color: Colors.black45)),
+              ),
           ],
         ),
       ),
