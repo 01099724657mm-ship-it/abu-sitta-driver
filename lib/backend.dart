@@ -147,6 +147,15 @@ class DriverBackend {
         .toList(growable: false);
   }
 
+  /// The driver's rating summary (average + count) over delivered orders.
+  static Future<Map<String, dynamic>> ratingSummary() async {
+    if (!isConfigured) throw StateError('backend_not_configured');
+    final result = await client
+        .rpc('driver_rating_summary')
+        .timeout(const Duration(seconds: 15));
+    return Map<String, dynamic>.from(result as Map);
+  }
+
   /// Accepts a ready order: status -> out_for_delivery.
   static Future<void> accept(String orderId) =>
       _transition(orderId, 'out_for_delivery');

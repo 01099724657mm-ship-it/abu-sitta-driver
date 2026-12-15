@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -737,6 +736,8 @@ class _JobsPageState extends State<JobsPage> {
   bool loading = true;
   String error = '';
   List<Job> jobs = [];
+  double? avgRating;
+  int ratingCount = 0;
   Timer? _refreshTimer;
   Timer? _locationTimer;
   bool _locationPermissionAsked = false;
@@ -776,6 +777,16 @@ class _JobsPageState extends State<JobsPage> {
         });
       }
     }
+    // Best-effort: keep the header rating fresh, never block the list.
+    try {
+      final s = await DriverBackend.ratingSummary();
+      if (mounted) {
+        setState(() {
+          avgRating = (s['average'] as num?)?.toDouble();
+          ratingCount = (s['count'] as num?)?.toInt() ?? 0;
+        });
+      }
+    } catch (_) {}
   }
 
   String _friendly(Object e) {
@@ -905,6 +916,20 @@ class _JobsPageState extends State<JobsPage> {
             const Text('مندوب أبو سته', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18)),
             Text('أسيوط - المندوب',
                 style: TextStyle(fontSize: 11, color: Colors.amber[200])),
+            if (avgRating != null)
+              Row(
+                children: [
+                  const Icon(Icons.star, size: 13, color: Colors.amber),
+                  const SizedBox(width: 3),
+                  Text(
+                    'تقييمك: $avgRating ★ ($ratingCount تقييم)',
+                    style: const TextStyle(
+                        fontSize: 11,
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700),
+                  ),
+                ],
+              ),
           ],
         ),
         actions: [
