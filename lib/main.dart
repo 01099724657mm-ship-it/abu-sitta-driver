@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
-import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -733,20 +732,17 @@ class JobsPage extends StatefulWidget {
 }
 
 class _JobsPageState extends State<JobsPage> {
-  static final _notifications = FlutterLocalNotificationsPlugin();
   bool loading = true;
   String error = '';
   List<Job> jobs = [];
   Timer? _refreshTimer;
   Timer? _locationTimer;
-  final Set<String> _seenIds = {};
   bool _locationPermissionAsked = false;
   bool _sharingLocation = false;
 
   @override
   void initState() {
     super.initState();
-    _initNotifications();
     load();
     _refreshTimer = Timer.periodic(const Duration(seconds: 20), (_) => load());
     _locationTimer = Timer.periodic(const Duration(seconds: 15), (_) => _pushLocation());
@@ -757,18 +753,6 @@ class _JobsPageState extends State<JobsPage> {
     _refreshTimer?.cancel();
     _locationTimer?.cancel();
     super.dispose();
-  }
-
-  Future<void> _initNotifications() async {
-    try {
-      await _notifications.initialize(const InitializationSettings(
-        android: AndroidInitializationSettings('@mipmap/ic_launcher'),
-      ));
-      await _notifications
-          .resolvePlatformSpecificImplementation<
-              AndroidFlutterLocalNotificationsPlugin>()
-          ?.requestNotificationsPermission();
-    } catch (_) {}
   }
 
   Future<void> load() async {
@@ -782,7 +766,6 @@ class _JobsPageState extends State<JobsPage> {
           error = '';
         });
       }
-      _notifyNewJobs(fresh);
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -791,37 +774,6 @@ class _JobsPageState extends State<JobsPage> {
         });
       }
     }
-  }
-
-  void _notifyNewJobs(List<Job> fresh) {
-    final known = fresh.map((j) => j.id).toSet();
-    final newOnes = known.difference(_seenIds);
-    // Skip the very first load: those are old orders, not new ones.
-    if (_seenIds.isNotEmpty && newOnes.isNotEmpty) {
-      _showNewOrderNotification(newOnes.length);
-    }
-    _seenIds.addAll(known);
-  }
-
-  Future<void> _showNewOrderNotification(int count) async {
-    try {
-      await _notifications.show(
-        1,
-        'طلب توصيل جديد!',
-        'عندك $count طلب جديد — افتح التطبيق.',
-        const NotificationDetails(
-          android: AndroidNotificationDetails(
-            'driver_jobs',
-            'طلبات جديدة',
-            channelDescription: 'تنبيه عند وجود طلبات جاهزة للتوصيل',
-            importance: Importance.max,
-            priority: Priority.high,
-            playSound: true,
-            enableVibration: true,
-          ),
-        ),
-      );
-    } catch (_) {}
   }
 
   String _friendly(Object e) {
