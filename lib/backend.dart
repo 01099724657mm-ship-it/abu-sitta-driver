@@ -156,6 +156,46 @@ class DriverBackend {
     return Map<String, dynamic>.from(result as Map);
   }
 
+  /// The signed-in driver's profile: name, phone, avatar and stats
+  /// (delivered orders count + rating average/count).
+  static Future<Map<String, dynamic>> profile() async {
+    if (!isConfigured) throw StateError('backend_not_configured');
+    final result = await client
+        .rpc('driver_profile')
+        .timeout(const Duration(seconds: 15));
+    return Map<String, dynamic>.from(result as Map);
+  }
+
+  /// Persists the driver's avatar URL on his staff row.
+  static Future<void> saveAvatar(String url) async {
+    if (!isConfigured) throw StateError('backend_not_configured');
+    await client
+        .rpc('save_driver_avatar', params: {'p_url': url})
+        .timeout(const Duration(seconds: 15));
+  }
+
+  /// Uploads a local image file as the driver's avatar and returns its URL.
+  static Future<String> uploadAvatar(String filePath) async {
+    final file = File(filePath);
+    final ext = filePath.contains('.')
+        ? filePath.split('.').last.toLowerCase()
+        : 'jpg';
+    final name =
+        'avatars/${client.auth.currentUser!.id}-${DateTime.now().millisecondsSinceEpoch}.$ext';
+    await client.storage
+        .from('support-images')
+        .uploadBinary(
+          name,
+          await file.readAsBytes(),
+          fileOptions: const FileOptions(
+            contentType: 'image/jpeg',
+            upsert: false,
+          ),
+        )
+        .timeout(const Duration(seconds: 30));
+    return client.storage.from('support-images').getPublicUrl(name);
+  }
+
   /// Accepts a ready order: status -> out_for_delivery.
   static Future<void> accept(String orderId) =>
       _transition(orderId, 'out_for_delivery');

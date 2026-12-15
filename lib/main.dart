@@ -934,6 +934,16 @@ class _JobsPageState extends State<JobsPage> {
         ),
         actions: [
           IconButton(
+            tooltip: 'بروفايلي',
+            onPressed: () async {
+              await Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const DriverProfilePage()),
+              );
+              load();
+            },
+            icon: const Icon(Icons.account_circle_outlined),
+          ),
+          IconButton(
             tooltip: 'تحديث',
             onPressed: loading ? null : load,
             icon: const Icon(Icons.refresh),
@@ -1459,6 +1469,282 @@ class _OrderChatPageState extends State<OrderChatPage> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// The driver's profile: avatar (camera/gallery), contact info and his
+/// delivery stats — how many orders he delivered and his rating stars.
+class DriverProfilePage extends StatefulWidget {
+  const DriverProfilePage({super.key});
+
+  @override
+  State<DriverProfilePage> createState() => _DriverProfilePageState();
+}
+
+class _DriverProfilePageState extends State<DriverProfilePage> {
+  bool loading = true;
+  String error = '';
+  Map<String, dynamic> profile = const {};
+  bool _uploading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load() async {
+    try {
+      final p = await DriverBackend.profile();
+      if (mounted) {
+        setState(() {
+          profile = p;
+          loading = false;
+          error = '';
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          loading = false;
+          error = 'تعذر تحميل البروفايل، حاول تاني.';
+        });
+      }
+    }
+  }
+
+  Future<void> _changePhoto() async {
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 8),
+            ListTile(
+              leading: const Icon(Icons.photo_camera_outlined),
+              title: const Text('كاميرا'),
+              onTap: () => Navigator.pop(sheetContext, ImageSource.camera),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_outlined),
+              title: const Text('من المعرض'),
+              onTap: () => Navigator.pop(sheetContext, ImageSource.gallery),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (source == null || _uploading) return;
+    setState(() => _uploading = true);
+    try {
+      final picked = await ImagePicker().pickImage(
+        source: source,
+        maxWidth: 1024,
+        imageQuality: 85,
+      );
+      if (picked == null) {
+        if (mounted) setState(() => _uploading = false);
+        return;
+      }
+      final url = await DriverBackend.uploadAvatar(picked.path);
+      await DriverBackend.saveAvatar(url);
+      await load();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('الصورة اتحدثت'),
+          backgroundColor: Colors.green,
+        ));
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('تعذر رفع الصورة، حاول تاني'),
+          backgroundColor: brandRed,
+        ));
+      }
+    } finally {
+      if (mounted) setState(() => _uploading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = Theme.of(context);
+    final name = (profile['name'] ?? '').toString();
+    final phone = (profile['phone'] ?? '').toString();
+    final avatarUrl = (profile['avatarUrl'] ?? '').toString();
+    final delivered = (profile['deliveredCount'] as num?)?.toInt() ?? 0;
+    final average = (profile['average'] as num?)?.toDouble();
+    final ratingsCount = (profile['ratingsCount'] as num?)?.toInt() ?? 0;
+
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        appBar: AppBar(
+          backgroundColor: brandRed,
+          foregroundColor: Colors.white,
+          title: const Text('بروفايلي',
+              style: TextStyle(fontWeight: FontWeight.w900)),
+        ),
+        body: loading
+            ? const Center(child: CircularProgressIndicator())
+            : error.isNotEmpty
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(error),
+                        const SizedBox(height: 12),
+                        FilledButton(onPressed: load, child: const Text('إعادة المحاولة')),
+                      ],
+                    ),
+                  )
+                : ListView(
+                    padding: const EdgeInsets.all(16),
+                    children: [
+                      Center(
+                        child: GestureDetector(
+                          onTap: _uploading ? null : _changePhoto,
+                          child: Stack(
+                            children: [
+                              CircleAvatar(
+                                radius: 52,
+                                backgroundColor:
+                                    pal.colorScheme.primaryContainer,
+                                backgroundImage: avatarUrl.isNotEmpty
+                                    ? NetworkImage(avatarUrl)
+                                    : null,
+                                child: avatarUrl.isEmpty
+                                    ? const Icon(Icons.person, size: 52)
+                                    : null,
+                              ),
+                              Positioned(
+                                bottom: 0,
+                                left: 0,
+                                child: CircleAvatar(
+                                  radius: 16,
+                                  backgroundColor: brandRed,
+                                  child: _uploading
+                                      ? const SizedBox(
+                                          width: 12,
+                                          height: 12,
+                                          child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                              color: Colors.white))
+                                      : const Icon(Icons.camera_alt,
+                                          size: 16, color: Colors.white),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Center(
+                          child: Text('دوس على الصورة لتغييرها',
+                              style: TextStyle(
+                                  fontSize: 11,
+                                  color: pal.colorScheme.onSurfaceVariant))),
+                      const SizedBox(height: 16),
+                      Center(
+                        child: Text(name,
+                            style: const TextStyle(
+                                fontSize: 20, fontWeight: FontWeight.w900)),
+                      ),
+                      if (phone.isNotEmpty)
+                        Center(
+                          child: Text(phone,
+                              style: TextStyle(
+                                  fontSize: 13,
+                                  color: pal.colorScheme.onSurfaceVariant)),
+                        ),
+                      const SizedBox(height: 20),
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            children: [
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceEvenly,
+                                children: [
+                                  _ProfileStat(
+                                    icon: Icons.local_shipping_outlined,
+                                    value: '$delivered',
+                                    label: 'طلب وصل',
+                                  ),
+                                  _ProfileStat(
+                                    icon: average == null
+                                        ? Icons.star_border
+                                        : Icons.star,
+                                    value: average == null
+                                        ? '—'
+                                        : average.toStringAsFixed(1),
+                                    label: 'متوسط التقييم',
+                                    iconColor: Colors.amber,
+                                  ),
+                                  _ProfileStat(
+                                    icon: Icons.reviews_outlined,
+                                    value: '$ratingsCount',
+                                    label: 'تقييم',
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  for (var i = 1; i <= 5; i++)
+                                    Icon(
+                                      average != null && i <= average.round()
+                                          ? Icons.star
+                                          : Icons.star_border_outlined,
+                                      size: 22,
+                                      color: Colors.amber,
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+      ),
+    );
+  }
+}
+
+class _ProfileStat extends StatelessWidget {
+  final IconData icon;
+  final String value;
+  final String label;
+  final Color? iconColor;
+
+  const _ProfileStat({
+    required this.icon,
+    required this.value,
+    required this.label,
+    this.iconColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 26, color: iconColor ?? brandRed),
+        const SizedBox(height: 4),
+        Text(value,
+            style:
+                const TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
+        Text(label,
+            style: TextStyle(
+                fontSize: 11,
+                color: Theme.of(context).colorScheme.onSurfaceVariant)),
+      ],
     );
   }
 }
